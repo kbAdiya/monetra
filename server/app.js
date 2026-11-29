@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { createStore } from './store.js';
-import { InputError, text, validDate, amountInMinor, validateTransaction, todayInZone, patternKey } from './domain.js';
+import { InputError, text, validDate, amountInMinor, validateTransaction, todayInZone, patternKey, merchantKey } from './domain.js';
 import { sampleTransactions } from './samples.js';
 import { createAuth } from './auth.js';
 
@@ -42,6 +42,24 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
         store.atomic(()=>store.add(id,input));return json(201,store.state(id,clock()));
       }
       const txMatch=url.pathname.match(/^\/api\/transactions\/([^/]+)$/);
+      if(req.method==='PATCH' && txMatch) {
+        const input=validateTransaction(await body(req),clock());
+        store.atomic(()=>{
+          const previous=store.db.prepare('SELECT * FROM transactions WHERE id=? AND user_id=?').get(txMatch[1],id);
+          if(!previous) throw new InputError('Операция не найдена.',404);
+          const key=patternKey(previous.name,previous.amount_minor);
+          const matches=previous.amount_minor<0?store.db.prepare('SELECT * FROM subscriptions WHERE user_id=?').all(id).filter(s=>s.pattern_key===key || (merchantKey(s.name)===merchantKey(previous.name) && s.amount_minor===Math.abs(previous.amount_minor))):[];
+          if(matches.length>1) throw new InputError('Найдено несколько связанных расписаний. Измените их отдельно.',409);
+          if(matches.length && input.amountMinor<0) {
+            const sub=matches[0];
+            const duplicate=store.db.prepare('SELECT * FROM subscriptions WHERE user_id=? AND id<>?').all(id,sub.id).some(s=>merchantKey(s.name)===merchantKey(input.name) && s.amount_minor===Math.abs(input.amountMinor));
+            if(duplicate) throw new InputError('Такое расписание уже существует.',409);
+            store.db.prepare('UPDATE subscriptions SET name=?,amount_minor=? WHERE id=? AND user_id=?').run(input.name,Math.abs(input.amountMinor),sub.id,id);
+          }
+          store.db.prepare('UPDATE transactions SET name=?,amount_minor=?,category=?,occurred_at=?,note=? WHERE id=? AND user_id=?').run(input.name,input.amountMinor,input.category,input.occurredAt,input.note,txMatch[1],id);
+        });
+        return json(200,store.state(id,clock()));
+      }
       if(req.method==='DELETE' && txMatch) {
         const changes=store.db.prepare('DELETE FROM transactions WHERE id=? AND user_id=?').run(txMatch[1],id).changes;
         if(!changes) throw new InputError('Операция не найдена.',404);

@@ -58,7 +58,7 @@ export function createStore(path = 'data/monetra.sqlite') {
   }
   function state(id, today = todayInZone()) {
     const tx = transactions(id);
-    const subs = subscriptions(id);
+    const subs = subscriptions(id).map(s=>{ const raw=db.prepare('SELECT pattern_key FROM subscriptions WHERE id=? AND user_id=?').get(s.id,id); return {...s,hasHistory:tx.some(x=>x.amountMinor<0 && (patternKey(x.name,x.amountMinor)===raw.pattern_key || (merchantKey(x.name)===merchantKey(s.name) && Math.abs(x.amountMinor)===Math.round(s.price*100))))}; });
     const profile = user(id);
     return { profile, today, transactions:tx.map(x=>({...x,amount:x.amountMinor/100,recurring:x.amountMinor<0 && subs.some(s=>merchantKey(s.name)===merchantKey(x.name) && Math.round(s.price*100)===Math.abs(x.amountMinor))})), subscriptions:subs, suggestions:suggestions(id), reminders:eligibleReminders(subs.filter(x=>x.reminderEnabled),profile.reminderDays,today), forecastTotal:subs.filter(x=>validDate(x.nextDate) && dayDifference(x.nextDate,today)>=0 && dayDifference(x.nextDate,today)<=30).reduce((sum,x)=>sum+Math.round(x.price*100),0)/100 };
   }
