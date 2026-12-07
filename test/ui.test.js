@@ -72,11 +72,56 @@ test('interface completes sample → correct/confirm/reject → reminder → set
   await input('.add-panel input[type="datetime-local"]','2026-10-03T12:00');await click('Добавить операцию');assert.equal(all('.subscription-card').length,2);assert.match(text(),/Операция сохранена/);
   await click('Операции',document.querySelector('.sidebar'));assert.equal(document.title,'Операции · Monetra');assert.equal(document.activeElement,document.querySelector('.page-view'));await input('input[aria-label="Поиск по операциям"]','YouTube Premium');assert.equal(all('.transaction-row').length,1);
   assert.match(document.querySelector('.results-summary').textContent,/Найдено операций: 1/);
+  const download = button('Скачать CSV');
+  assert.equal(download.disabled, false);
+  const clickLink = window.HTMLAnchorElement.prototype.click;
+  let exported;
+  let filename;
+  const createUrl = URL.createObjectURL;
+  try {
+    URL.createObjectURL = file => { exported = file; return createUrl(file); };
+    window.HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+    await step(() => download.click());
+  } finally {
+    URL.createObjectURL = createUrl;
+    window.HTMLAnchorElement.prototype.click = clickLink;
+  }
+  assert.equal(filename, 'monetra-transactions.csv');
+  const csv = await exported.text();
+  assert.match(csv, /YouTube Premium/);
+  assert.equal(csv.trimEnd().split('\r\n').length, 2, 'only the filtered transaction is exported');
+
   await step(()=>document.querySelector('.edit-button').click());
   await input('[role="dialog"] .add-panel input[maxlength="120"]','YouTube Premium Edited');await click('Сохранить изменения',document.querySelector('[role="dialog"]'));
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,180));});assert.match(document.querySelector('.transaction-copy').textContent,/YouTube Premium Edited/);
   await step(()=>document.querySelector('.delete-button').click());assert.equal(all('.transaction-row').length,0);
+  await click('Настройки', document.querySelector('.sidebar'));
+  await input('.interface-controls select:first-of-type', 'en');
+  await input('.interface-controls label:nth-child(2) select', 'dark');
+  assert.equal(document.documentElement.lang, 'en');
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  assert.equal(document.title, 'Settings · Monetra');
+  assert.match(text(), /Appearance/);
+  assert.equal(window.location.hash, '#settings');
+  await act(async () => {
+    const navigated = once(window, 'popstate');
+    window.history.back();
+    await navigated;
+  });
+  assert.equal(document.querySelector('.page-view').dataset.page, 'operations');
+  assert.match(text(), /Subscriptions/);
+  await act(async () => {
+    const navigated = once(window, 'popstate');
+    window.history.forward();
+    await navigated;
+  });
+  assert.equal(document.querySelector('.page-view').dataset.page, 'settings');
   await step(()=>root.unmount());await step(()=>{root=createRoot(document.getElementById('root'));root.render(React.createElement(App));});
+  assert.equal(document.title, 'Settings · Monetra');
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  await input('.interface-controls select:first-of-type', 'ru');
+  await input('.interface-controls label:nth-child(2) select', 'light');
+  await click('Обзор', document.querySelector('.sidebar'));
   assert.match(text(),/Добрый день, Dana/);assert.equal(all('.subscription-card').length,2);assert.equal(all('.suggestion').length,1);
   await click('Повторяющиеся',document.querySelector('.sidebar'));
   await step(()=>document.getElementById('tab-rejected').click());assert.equal(all('.rejected-suggestion').length,1);
