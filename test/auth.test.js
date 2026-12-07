@@ -9,8 +9,8 @@ import { createApp } from '../server/app.js';
 import { createStore } from '../server/store.js';
 import { validateEmail, validatePassword, hashPassword, verifyPassword } from '../server/auth.js';
 
-const PASSWORD='Monetra test password with spaces!';
-const NEW_PASSWORD='Another long Monetra password!';
+const PASSWORD='Mx26!a';
+const NEW_PASSWORD='Mx26!b';
 async function setup(t,{store=createStore(':memory:'),...authOptions}={}) {
   const {server}=createApp({store,clock:()=> '2026-11-08',authOptions});server.listen(0,'127.0.0.1');await once(server,'listening');
   let closed=false;
@@ -34,7 +34,8 @@ async function setup(t,{store=createStore(':memory:'),...authOptions}={}) {
 test('email normalization and password validation',()=>{
   assert.equal(validateEmail(' Alice@Example.com '),'alice@example.com');
   for(const email of ['','bad','a@b','a..b@example.com','a.@example.com','a @example.com'])assert.throws(()=>validateEmail(email));
-  for(const password of ['short','1'.repeat(15),'x'.repeat(129),'123456789012345'])assert.throws(()=>validatePassword(password));
+  for(const password of ['short','1'.repeat(6),'x'.repeat(129),'123456789012345'])assert.throws(()=>validatePassword(password));
+  assert.equal(validatePassword('Mx26!a'),'Mx26!a');
   assert.equal(validatePassword('  long phrase with spaces  '),'  long phrase with spaces  ');
 });
 test('password hashes use random salt and verify without truncation',async()=>{

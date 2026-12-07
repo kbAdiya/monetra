@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { detectRecurring, eligibleReminders, patternKey, merchantKey, nextMonth, todayInZone, dayDifference, validDate, InputError } from './domain.js';
+import { detectRecurring, eligibleReminders, patternKey, merchantKey, nextMonth, todayInZone, dayDifference, validDate, InputError, validateTransaction } from './domain.js';
 
 export function createStore(path = 'data/monetra.sqlite') {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -18,6 +18,11 @@ export function createStore(path = 'data/monetra.sqlite') {
   for (const [name, type] of [['email', 'TEXT'], ['password_hash', 'TEXT'], ['recovery_hash', 'TEXT']]) {
     if (!columns.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
   }
+  if (!db.prepare('PRAGMA table_info(subscriptions)').all().some(x => x.name === 'source')) db.exec("ALTER TABLE subscriptions ADD COLUMN source TEXT NOT NULL DEFAULT 'history'");
+  db.exec(`CREATE TABLE IF NOT EXISTS subscription_payments (
+    user_id TEXT NOT NULL REFERENCES users(id), subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    scheduled_date TEXT NOT NULL, transaction_id TEXT NOT NULL, PRIMARY KEY(user_id,subscription_id,scheduled_date)
+  );`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL;
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -28,18 +33,39 @@ export function createStore(path = 'data/monetra.sqlite') {
   const atomic = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const result=fn(); db.exec('COMMIT'); return result; } catch(e) { db.exec('ROLLBACK'); throw e; } };
   const user = (id) => db.prepare('SELECT id,name,email,reminder_days AS reminderDays FROM users WHERE id=?').get(id);
   const transactions = (id) => db.prepare('SELECT id,name,amount_minor AS amountMinor,category,occurred_at AS occurredAt,note FROM transactions WHERE user_id=? ORDER BY occurred_at DESC,id').all(id);
-  const subscriptions = (id) => db.prepare("SELECT id,name,amount_minor / 100.0 AS price,next_date AS nextDate,anchor_day AS anchorDay,reminder_enabled AS reminderEnabled,'confirmed' AS status FROM subscriptions WHERE user_id=? ORDER BY next_date,name").all(id);
+  const subscriptions = (id) => db.prepare("SELECT id,name,amount_minor / 100.0 AS price,next_date AS nextDate,anchor_day AS anchorDay,reminder_enabled AS reminderEnabled,source,'confirmed' AS status FROM subscriptions WHERE user_id=? ORDER BY next_date,name").all(id);
   function suggestions(id) {
     const decisions = new Set(db.prepare('SELECT pattern_key FROM decisions WHERE user_id=?').all(id).map(x=>x.pattern_key));
     subscriptions(id).forEach(x=>decisions.add(patternKey(x.name,Math.round(x.price*100))));
     return detectRecurring(transactions(id)).filter(x=>!decisions.has(x.key)).map(x=>({...x,status:'unconfirmed'}));
   }
+  function rejectedSuggestions(id) {
+    const rejected = new Set(db.prepare("SELECT pattern_key FROM decisions WHERE user_id=? AND status='rejected'").all(id).map(x => x.pattern_key));
+    const active = new Set(subscriptions(id).map(x => patternKey(x.name, Math.round(x.price * 100))));
+    return detectRecurring(transactions(id)).filter(x => rejected.has(x.key) && !active.has(x.key)).map(x => ({ ...x, status: 'rejected' }));
+  }
   function confirm(id, key, input) {
-    const duplicate=subscriptions(id).some(x=>patternKey(x.name,Math.round(x.price*100))===patternKey(input.name,input.amountMinor));
+    const duplicate=subscriptions(id).some(x=>patternKey(x.name,Math.round(x.price*100))===patternKey(input.name,input.amountMinor)) || db.prepare('SELECT 1 FROM subscriptions WHERE user_id=? AND pattern_key=?').get(id,key);
     if(duplicate) throw new InputError('Такой повторяющийся платёж уже есть в списке.',409);
-    db.prepare(`INSERT INTO subscriptions(id,user_id,pattern_key,name,amount_minor,next_date,anchor_day) VALUES(?,?,?,?,?,?,?)
-      ON CONFLICT(user_id,pattern_key) DO UPDATE SET name=excluded.name,amount_minor=excluded.amount_minor,next_date=excluded.next_date,anchor_day=excluded.anchor_day`).run(randomUUID(),id,key,input.name,Math.abs(input.amountMinor),input.nextDate,input.anchorDay);
+    db.prepare('INSERT INTO subscriptions(id,user_id,pattern_key,name,amount_minor,next_date,anchor_day,reminder_enabled,source) VALUES(?,?,?,?,?,?,?,?,?)').run(randomUUID(),id,key,input.name,Math.abs(input.amountMinor),input.nextDate,input.anchorDay,Number(input.reminderEnabled ?? true),input.source || 'history');
     db.prepare("INSERT OR REPLACE INTO decisions VALUES(?,?,'confirmed')").run(id,key);
+    db.prepare("INSERT OR REPLACE INTO decisions VALUES(?,?,'confirmed')").run(id,patternKey(input.name,input.amountMinor));
+  }
+  function recordPayment(id, subscriptionId, input, today) {
+    const sub = db.prepare('SELECT * FROM subscriptions WHERE id=? AND user_id=?').get(subscriptionId,id);
+    if (!sub) throw new InputError('Повторяющийся платёж не найден.',404);
+    if (!validDate(input.expectedDate)) throw new InputError('Укажите ожидаемую дату из расписания.');
+    if (db.prepare('SELECT 1 FROM subscription_payments WHERE user_id=? AND subscription_id=? AND scheduled_date=?').get(id,subscriptionId,input.expectedDate)) {
+      if (sub.next_date === input.expectedDate) throw new InputError('За эту дату оплата уже записана. Исправьте следующую ожидаемую дату.',409);
+      return;
+    }
+    if (sub.next_date !== input.expectedDate || typeof input.expectedPrice !== 'number' || Math.round(input.expectedPrice * 100) !== sub.amount_minor) throw new InputError('Расписание изменилось. Обновите список перед записью оплаты.',409);
+    const next = nextMonth(sub.next_date,sub.anchor_day);
+    if (!validDate(next)) throw new InputError('Следующая дата выходит за допустимый диапазон.');
+    const transaction = validateTransaction({ name:sub.name,amount:-sub.amount_minor/100,category:'Подписки',occurredAt:input.occurredAt,note:`Оплата подписки за ${sub.next_date}` },today);
+    const txId = add(id,transaction);
+    db.prepare('INSERT INTO subscription_payments VALUES(?,?,?,?)').run(id,subscriptionId,input.expectedDate,txId);
+    db.prepare('UPDATE subscriptions SET next_date=? WHERE id=? AND user_id=?').run(next,subscriptionId,id);
   }
   function add(id, input, sampleKey = null) {
     const txId = randomUUID();
@@ -60,7 +86,7 @@ export function createStore(path = 'data/monetra.sqlite') {
     const tx = transactions(id);
     const subs = subscriptions(id).map(s=>{ const raw=db.prepare('SELECT pattern_key FROM subscriptions WHERE id=? AND user_id=?').get(s.id,id); return {...s,hasHistory:tx.some(x=>x.amountMinor<0 && (patternKey(x.name,x.amountMinor)===raw.pattern_key || (merchantKey(x.name)===merchantKey(s.name) && Math.abs(x.amountMinor)===Math.round(s.price*100))))}; });
     const profile = user(id);
-    return { profile, today, transactions:tx.map(x=>({...x,amount:x.amountMinor/100,recurring:x.amountMinor<0 && subs.some(s=>merchantKey(s.name)===merchantKey(x.name) && Math.round(s.price*100)===Math.abs(x.amountMinor))})), subscriptions:subs, suggestions:suggestions(id), reminders:eligibleReminders(subs.filter(x=>x.reminderEnabled),profile.reminderDays,today), forecastTotal:subs.filter(x=>validDate(x.nextDate) && dayDifference(x.nextDate,today)>=0 && dayDifference(x.nextDate,today)<=30).reduce((sum,x)=>sum+Math.round(x.price*100),0)/100 };
+    return { profile, today, transactions:tx.map(x=>({...x,amount:x.amountMinor/100,recurring:x.amountMinor<0 && subs.some(s=>merchantKey(s.name)===merchantKey(x.name) && Math.round(s.price*100)===Math.abs(x.amountMinor))})), subscriptions:subs, suggestions:suggestions(id), rejectedSuggestions:rejectedSuggestions(id), reminders:eligibleReminders(subs.filter(x=>x.reminderEnabled),profile.reminderDays,today), forecastTotal:subs.filter(x=>validDate(x.nextDate) && dayDifference(x.nextDate,today)>=0 && dayDifference(x.nextDate,today)<=30).reduce((sum,x)=>sum+Math.round(x.price*100),0)/100 };
   }
-  return { db, atomic, user, transactions, subscriptions, suggestions, confirm, add, state, createUser:()=>{const id=randomUUID();db.prepare('INSERT INTO users(id,name) VALUES(?,?)').run(id,'Айгерим');return id;}, close:()=>db.close() };
+  return { db, atomic, user, transactions, subscriptions, suggestions, rejectedSuggestions, confirm, recordPayment, add, state, createUser:()=>{const id=randomUUID();db.prepare('INSERT INTO users(id,name) VALUES(?,?)').run(id,'Айгерим');return id;}, close:()=>db.close() };
 }

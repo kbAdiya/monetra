@@ -17,7 +17,7 @@ export function validateEmail(value) {
   return email;
 }
 export function validatePassword(value) {
-  if (typeof value !== 'string' || [...value].length < 15 || [...value].length > 128) throw new InputError('Пароль должен содержать от 15 до 128 символов. Можно использовать фразу с пробелами.');
+  if (typeof value !== 'string' || [...value].length < 6 || [...value].length > 128) throw new InputError('Пароль должен содержать от 6 до 128 символов. Можно использовать фразу с пробелами.');
   if (COMMON_PASSWORDS.has(value.toLowerCase()) || /^(.)\1+$/su.test(value)) throw new InputError('Этот пароль слишком распространён. Придумайте другую парольную фразу.');
   return value;
 }

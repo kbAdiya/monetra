@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { createStore } from './store.js';
@@ -16,7 +17,8 @@ function paymentInput(input) {
   const name=text(input.name,'Название продавца');
   const amountMinor=amountInMinor(input.price);
   if(!validDate(input.nextDate)) throw new InputError('Укажите корректную ожидаемую дату оплаты.');
-  return {name,amountMinor,nextDate:input.nextDate,anchorDay:Number(input.nextDate.slice(8,10))};
+  if(input.reminderEnabled!==undefined && typeof input.reminderEnabled!=='boolean') throw new InputError('Некорректная настройка напоминания.');
+  return {name,amountMinor,nextDate:input.nextDate,anchorDay:Number(input.nextDate.slice(8,10)),reminderEnabled:input.reminderEnabled ?? true};
 }
 export function createApp({store=createStore(), clock=()=>todayInZone(), staticDir=resolve('dist'), authOptions={}}={}) {
   const auth=createAuth(store,authOptions);
@@ -89,6 +91,23 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
           else store.db.prepare("INSERT OR REPLACE INTO decisions VALUES(?,?,'rejected')").run(id,suggestion.key);
         });return json(200,store.state(id,clock()));
       }
+      if(req.method==='POST' && url.pathname==='/api/suggestions/restore') {
+        const input=await body(req);
+        if(!store.rejectedSuggestions(id).some(x=>x.key===input.key)) throw new InputError('Предложение больше не подтверждается историей или уже обработано.',409);
+        store.db.prepare("DELETE FROM decisions WHERE user_id=? AND pattern_key=? AND status='rejected'").run(id,input.key);
+        return json(200,store.state(id,clock()));
+      }
+      if(req.method==='POST' && url.pathname==='/api/subscriptions') {
+        const input=paymentInput(await body(req));
+        store.atomic(()=>store.confirm(id,`manual:${randomUUID()}`,{...input,source:'manual'}));
+        return json(201,store.state(id,clock()));
+      }
+      const payMatch=url.pathname.match(/^\/api\/subscriptions\/([^/]+)\/payments$/);
+      if(req.method==='POST' && payMatch) {
+        const input=await body(req);
+        store.atomic(()=>store.recordPayment(id,payMatch[1],input,clock()));
+        return json(200,store.state(id,clock()));
+      }
       const subMatch=url.pathname.match(/^\/api\/subscriptions\/([^/]+)$/);
       if(subMatch && ['PATCH','DELETE'].includes(req.method)) {
         const existing=store.db.prepare('SELECT * FROM subscriptions WHERE id=? AND user_id=?').get(subMatch[1],id);
@@ -96,6 +115,7 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
         if(req.method==='DELETE') store.atomic(()=>{
           store.db.prepare('DELETE FROM subscriptions WHERE id=?').run(existing.id);
           store.db.prepare("INSERT OR REPLACE INTO decisions VALUES(?,?,'rejected')").run(id,existing.pattern_key);
+          store.db.prepare("INSERT OR REPLACE INTO decisions VALUES(?,?,'rejected')").run(id,patternKey(existing.name,existing.amount_minor));
         });
         else {
           const input=await body(req);

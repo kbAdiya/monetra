@@ -55,6 +55,8 @@ export function Reveal({ open, children, className = '' }) {
 
 export function Modal({ open, onClose, busy = false, label, error, children }) {
   const present = usePresence(open), dialogRef = useRef(null), latest = useRef({ onClose, busy });
+  const retainedChildren = useRef(children);
+  if (open) retainedChildren.current = children;
   latest.current = { onClose, busy };
   useLayoutEffect(() => {
     if (!present) return;
@@ -88,7 +90,7 @@ export function Modal({ open, onClose, busy = false, label, error, children }) {
     };
   }, [present]);
   if (!present) return null;
-  return createPortal(<dialog ref={dialogRef} className={`modal-dialog ${open ? 'is-open' : 'is-closing'}`} data-native={typeof window.HTMLDialogElement?.prototype.showModal === 'function'} aria-label={label} aria-modal="true" aria-busy={busy} role="dialog" tabIndex={-1} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }} onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }}><div className="modal" inert={!open ? '' : undefined}>{error && <p role="alert" className="modal-error">{error}</p>}{children}</div></dialog>, document.body);
+  return createPortal(<dialog ref={dialogRef} className={`modal-dialog ${open ? 'is-open' : 'is-closing'}`} data-native={typeof window.HTMLDialogElement?.prototype.showModal === 'function'} aria-label={label} aria-modal="true" aria-busy={busy} role="dialog" tabIndex={-1} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }} onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }}><div className="modal" inert={!open ? '' : undefined}>{error && <p role="alert" className="modal-error">{error}</p>}{retainedChildren.current}</div></dialog>, document.body);
 }
 
 export function Toast({ message, dismiss }) {

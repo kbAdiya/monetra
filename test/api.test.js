@@ -88,3 +88,53 @@ test('SQLite preserves history, decisions and settings across store restart',()=
   const dir=mkdtempSync(join(tmpdir(),'monetra-test-')),file=join(dir,'db.sqlite');let store;
   try{store=createStore(file);const id=store.createUser();store.atomic(()=>store.add(id,{name:'Persisted',amountMinor:-125,category:'Продукты',occurredAt:'2026-10-03T12:00',note:'saved',recurring:true}));store.db.prepare('UPDATE users SET name=? WHERE id=?').run('Dana',id);store.close();store=createStore(file);assert.equal(store.state(id,'2026-11-01').transactions.length,1);assert.equal(store.state(id,'2026-11-01').subscriptions.length,1);assert.equal(store.user(id).name,'Dana');}finally{store?.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('manual subscriptions track dates and reminders without creating a transaction',async t=>{
+  const {client}=await setup(t),api=client();
+  const result=await api('/subscriptions','POST',{name:'Manual service',price:1250.50,nextDate:'2026-11-02',reminderEnabled:true});
+  assert.equal(result.status,201);assert.equal(result.data.transactions.length,0);assert.equal(result.data.subscriptions[0].source,'manual');assert.equal(result.data.subscriptions[0].hasHistory,false);assert.equal(result.data.forecastTotal,1250.50);assert.equal(result.data.reminders.length,1);
+  const refreshed=(await api('/state')).data;assert.equal(refreshed.subscriptions.length,1);assert.equal(refreshed.subscriptions[0].nextDate,'2026-11-02');
+  const changed=await api('/subscriptions/'+refreshed.subscriptions[0].id,'PATCH',{name:'Renamed service',price:1300.25,nextDate:'2026-11-03',reminderEnabled:false});
+  assert.equal(changed.data.reminders.length,0);assert.equal(changed.data.forecastTotal,1300.25);assert.equal(changed.data.transactions.length,0);
+});
+test('manual subscription validation rejects invalid fields and duplicates atomically',async t=>{
+  const {client}=await setup(t),api=client();const value={name:'Service',price:3000,nextDate:'2026-11-03'};
+  for(const bad of [{name:' '},{price:0},{price:-1},{price:'3000'},{price:1.001},{nextDate:'2026-02-30'},{reminderEnabled:'yes'}])assert.equal((await api('/subscriptions','POST',{...value,...bad})).status,400);
+  assert.equal((await api('/state')).data.subscriptions.length,0);assert.equal((await api('/subscriptions','POST',value)).status,201);assert.equal((await api('/subscriptions','POST',{...value,name:' SERVICE '})).status,409);assert.equal((await api('/state')).data.subscriptions.length,1);
+});
+test('rejected suggestions can be restored for review without confirming them',async t=>{
+  const {client}=await setup(t),api=client();const item=(await api('/samples','POST',{})).data.suggestions[0];
+  await api('/suggestions/review','POST',{key:item.key,action:'reject'});let data=(await api('/state')).data;
+  assert.equal(data.rejectedSuggestions.length,1);assert.equal(data.subscriptions.length,0);assert.equal(data.reminders.length,0);assert.equal(data.forecastTotal,0);
+  data=(await api('/suggestions/restore','POST',{key:item.key})).data;assert.equal(data.rejectedSuggestions.length,0);assert.equal(data.suggestions.length,3);assert.equal(data.subscriptions.length,0);
+  assert.equal((await api('/suggestions/restore','POST',{key:item.key})).status,409);
+});
+test('recording an actual payment is idempotent and preserves month-end billing',async t=>{
+  const {client,store}=await setup(t),api=client();let data=(await api('/subscriptions','POST',{name:'Month end service',price:3000,nextDate:'2026-01-31'})).data;const id=data.subscriptions[0].id;
+  const value={expectedDate:'2026-01-31',expectedPrice:3000,occurredAt:'2026-01-31T12:00'};
+  data=(await api(`/subscriptions/${id}/payments`,'POST',value)).data;assert.equal(data.transactions.length,1);assert.equal(data.transactions[0].amount,-3000);assert.equal(data.subscriptions[0].nextDate,'2026-02-28');assert.equal(data.subscriptions[0].anchorDay,31);
+  data=(await api(`/subscriptions/${id}/payments`,'POST',value)).data;assert.equal(data.transactions.length,1);assert.equal(data.subscriptions[0].nextDate,'2026-02-28');
+  data=(await api(`/subscriptions/${id}/payments`,'POST',{expectedDate:'2026-02-28',expectedPrice:3000,occurredAt:'2026-02-28T12:00'})).data;assert.equal(data.transactions.length,2);assert.equal(data.subscriptions[0].nextDate,'2026-03-31');assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM subscription_payments').get().n,2);
+});
+test('payment recording rejects stale schedules and invalid dates without partial writes',async t=>{
+  const {client}=await setup(t),api=client();const data=(await api('/subscriptions','POST',{name:'Service',price:3000,nextDate:'2026-11-01'})).data,id=data.subscriptions[0].id;
+  const value={expectedDate:'2026-11-01',expectedPrice:3000,occurredAt:'2026-11-01T12:00'};
+  assert.equal((await api(`/subscriptions/${id}/payments`,'POST',{...value,expectedPrice:1000})).status,409);assert.equal((await api(`/subscriptions/${id}/payments`,'POST',{...value,expectedDate:'2026-10-01'})).status,409);assert.equal((await api(`/subscriptions/${id}/payments`,'POST',{...value,occurredAt:'2026-11-02T12:00'})).status,400);
+  const unchanged=(await api('/state')).data;assert.equal(unchanged.transactions.length,0);assert.equal(unchanged.subscriptions[0].nextDate,'2026-11-01');
+});
+test('subscription payment and restoration endpoints enforce account isolation',async t=>{
+  const {client}=await setup(t),a=client(),b=client();const data=(await a('/subscriptions','POST',{name:'Private service',price:3000,nextDate:'2026-11-01'})).data;
+  assert.equal((await b(`/subscriptions/${data.subscriptions[0].id}/payments`,'POST',{expectedDate:'2026-11-01',expectedPrice:3000,occurredAt:'2026-11-01T12:00'})).status,404);
+  const item=(await a('/samples','POST',{})).data.suggestions[0];await a('/suggestions/review','POST',{key:item.key,action:'reject'});assert.equal((await b('/suggestions/restore','POST',{key:item.key})).status,409);assert.equal((await a('/state')).data.rejectedSuggestions.length,1);
+});
+test('manual creation never overwrites an existing corrected subscription',async t=>{
+  const {client}=await setup(t),api=client();const value={name:'Original',price:3000,nextDate:'2026-11-01'};
+  let data=(await api('/subscriptions','POST',value)).data;await api('/subscriptions/'+data.subscriptions[0].id,'PATCH',{name:'Corrected',price:3200});
+  data=(await api('/subscriptions','POST',value)).data;assert.equal(data.subscriptions.length,2);assert.ok(data.subscriptions.some(x=>x.name==='Corrected'&&x.price===3200));assert.ok(data.subscriptions.some(x=>x.name==='Original'&&x.price===3000));
+});
+test('team transaction editing still updates a linked schedule without changing its expected date',async t=>{
+  const {client}=await setup(t),api=client();await api('/subscriptions','POST',{name:'Linked service',price:3000,nextDate:'2026-11-03'});
+  const data=(await api('/transactions','POST',payment('2026-10-03T12:00',{name:'Linked service'}))).data;
+  const result=await api('/transactions/'+data.transactions[0].id,'PATCH',payment('2026-10-04T12:00',{name:'Updated service',amount:-3500,note:'Updated note'}));
+  assert.equal(result.status,200);assert.equal(result.data.transactions[0].note,'Updated note');assert.equal(result.data.subscriptions[0].name,'Updated service');assert.equal(result.data.subscriptions[0].price,3500);assert.equal(result.data.subscriptions[0].nextDate,'2026-11-03');
+});
