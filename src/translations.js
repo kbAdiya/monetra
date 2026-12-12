@@ -1,5 +1,6 @@
 // Russian is the source language. English strings are keyed by their Russian equivalents.
 export const english = {
+  "ИИ-ассистент": "AI Assistant",
   "Ожидается сегодня": "Due today",
   "Повтор": "Recurring",
   "Введите название продавца или источника дохода.": "Enter a merchant or income source.",

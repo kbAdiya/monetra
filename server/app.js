@@ -1,3 +1,4 @@
+import { answerAssistant } from './assistant.js';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -22,6 +23,7 @@ function paymentInput(input) {
 }
 export function createApp({store=createStore(), clock=()=>todayInZone(), staticDir=resolve('dist'), authOptions={}}={}) {
   const auth=createAuth(store,authOptions);
+  const assistantLimits=new Map();
   const server=http.createServer(async(req,res)=>{
     const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));};
     try {
@@ -38,6 +40,14 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
       const authResult=await auth.handle(req,res,url.pathname,body,clock());
       if(authResult.handled) return json(authResult.status,authResult.data);
       const id=authResult.id;
+      if(req.method==='POST' && url.pathname==='/api/assistant') {
+        const now=Date.now();
+        for(const [user,entry] of assistantLimits) if(now-entry.start>=60000) assistantLimits.delete(user);
+        const entry=assistantLimits.get(id)||{start:now,count:0};
+        if(entry.count>=10) throw new InputError('Слишком много запросов. Попробуйте через минуту.',429);
+        entry.count++;assistantLimits.set(id,entry);
+        return json(200,await answerAssistant(await body(req),store.state(id,clock())));
+      }
       if(req.method==='GET' && url.pathname==='/api/state') return json(200,store.state(id,clock()));
       if(req.method==='POST' && url.pathname==='/api/transactions') {
         const input=validateTransaction(await body(req),clock());
