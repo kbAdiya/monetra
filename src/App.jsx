@@ -1,3 +1,4 @@
+import Assistant from './Assistant.jsx';
 import { downloadTransactionReport } from './transactionReport.js';
 import { InterfaceProvider, InterfaceSettings, useInterface } from './Interface.jsx';
 import React, { useEffect, useRef, useState } from 'react';
@@ -118,7 +119,7 @@ export default function App() {
   return <InterfaceProvider><Monetra /></InterfaceProvider>;
 }
 
-const pages = [['dashboard', 'Обзор', LayoutDashboard], ['operations', 'Операции', CreditCard], ['recurring', 'Повторяющиеся', CalendarClock], ['analytics', 'Аналитика', TrendingUp], ['settings', 'Настройки', Settings]];
+const pages = [['dashboard', 'Обзор', LayoutDashboard], ['operations', 'Операции', CreditCard], ['recurring', 'Повторяющиеся', CalendarClock], ['analytics', 'Аналитика', TrendingUp], ['assistant', 'ИИ-ассистент', Sparkles], ['settings', 'Настройки', Settings]];
 const pageFromLocation = () => {
   const id = window.location.hash.slice(1);
   return pages.some(([page]) => page === id) ? id : 'dashboard';
@@ -241,6 +242,7 @@ function Monetra() {
           {page === 'operations' && <Operations transactions={state.transactions} remove={actions.remove} update={actions.updateTransaction} busy={busy} today={state.today} open={() => setModal(true)} />}
           {page === 'recurring' && <SubscriptionManager state={state} actions={actions} busy={busy} error={error} suggestions={<Suggestions items={state.suggestions} review={actions.review} busy={busy} today={state.today} />} />}
           {page === 'analytics' && <Analytics state={state} />}
+          {page === 'assistant' && <Assistant onSessionExpired={endSession} />}
           {page === 'settings' && <SettingsPage state={state} busy={busy} save={value => mutate('/profile', 'PATCH', value, t("Настройки сохранены."))} importLocal={transactions => mutate('/import-local', 'POST', { transactions }, t("История перенесена в базу данных."))} onAuthResult={data => { revision.current++; applyState(data); }} onLogout={logout} onSecurityBusy={authBusy} />}
         </>}
       </PageView>
