@@ -15,9 +15,32 @@ test('interface completes sample → correct/confirm/reject → reminder → set
   window.scrollTo=()=>{};
   let reduceMotion=false;
   window.matchMedia=()=>({matches:reduceMotion,addEventListener(){},removeEventListener(){}});
-  const hook=registerHooks({load(url,context,next){if(url.endsWith('.jsx'))return {format:'module',shortCircuit:true,source:transformSync(readFileSync(new URL(url),'utf8'),{loader:'jsx',format:'esm'}).code};return next(url,context);}});
+  const hook = registerHooks({
+    load(url, context, next) {
+      if (url.endsWith('.css')) {
+        return { format: 'module', shortCircuit: true, source: 'export {};' };
+      }
+      if (url.endsWith('.jsx')) {
+        const { code } = transformSync(readFileSync(new URL(url), 'utf8'), { loader: 'jsx', format: 'esm' });
+        return { format: 'module', shortCircuit: true, source: code };
+      }
+      return next(url, context);
+    },
+  });
+  t.after(() => hook.deregister());
   const {default:React,act}=await import('react');const {createRoot}=await import('react-dom/client');const {default:App}=await import('../src/App.jsx');
-  const store=createStore(':memory:'),{server}=createApp({store,clock:()=> '2026-11-01'});server.listen(0,'127.0.0.1');await once(server,'listening');
+  let newsAvailable = true;
+  const store=createStore(':memory:'),{server}=createApp({
+    store, clock: () => '2026-11-01',
+    financialNews: async language => ({
+      available: newsAvailable,
+      items: newsAvailable ? [{
+        title: language === 'en' ? 'National Bank press release' : 'Пресс-релиз Нацбанка',
+        date: '2026-10-31',
+        url: `https://nationalbank.kz/${language}/news/press-relizy/20503`,
+      }] : [],
+    }),
+  });server.listen(0,'127.0.0.1');await once(server,'listening');
   const realFetch=globalThis.fetch;let cookie='',root;const pending=new Set();
   globalThis.fetch=(path,options={})=>{
     const promise=realFetch(`http://127.0.0.1:${server.address().port}${path}`,{...options,headers:{...options.headers,...(cookie?{Cookie:cookie}:{})}}).then(async response=>{
@@ -26,7 +49,7 @@ test('interface completes sample → correct/confirm/reject → reminder → set
       const data=await response.json();return {ok:response.ok,status:response.status,json:async()=>data};
     });pending.add(promise);promise.finally(()=>pending.delete(promise));return promise;
   };
-  t.after(async()=>{if(root)await act(async()=>root.unmount());globalThis.fetch=realFetch;hook.deregister();server.closeAllConnections();await new Promise(r=>server.close(r));store.close();dom.window.close();});
+  t.after(async()=>{if(root)await act(async()=>root.unmount());globalThis.fetch=realFetch;server.closeAllConnections();await new Promise(r=>server.close(r));store.close();dom.window.close();});
   const settle=async()=>{for(let i=0;i<12;i++){await new Promise(r=>setTimeout(r,0));if(pending.size)await Promise.all([...pending]);else break;}};
   const step=async fn=>{await act(async()=>{fn?.();});await act(async()=>{await settle();});};
   const all=(selector)=>[...document.querySelectorAll(selector)];
@@ -139,6 +162,24 @@ test('interface completes sample → correct/confirm/reject → reminder → set
   await click('Отключить напоминание');assert.equal(store.db.prepare("SELECT reminder_enabled FROM subscriptions WHERE name='Manual UI Service'").get().reminder_enabled,0);
   await click('Изменить',document.querySelector('.payment-detail'));await input('#subscription-price','1100.25');await click('Сохранить',document.querySelector('.payment-detail'));assert.equal(store.db.prepare("SELECT amount_minor FROM subscriptions WHERE name='Manual UI Service'").get().amount_minor,110025);
   await click('Убрать из повторяющихся');assert.equal(all('.subscription-card').length,2);
+  await click('Операции', document.querySelector('.sidebar'));
+  await input('input[aria-label="Поиск по операциям"]', 'Manual UI Service');
+  assert.equal(all('.transaction-row').length, 1);
+  await step(() => document.querySelector('.edit-button').click());
+  const repeat = document.querySelector('[role="dialog"] .recurring-toggle input');
+  assert.equal(repeat.checked, false);
+  await step(() => repeat.click());
+  assert.equal(repeat.checked, true);
+  await click('Сохранить изменения', document.querySelector('[role="dialog"]'));
+  assert.equal(all('.transaction-row').length, 1);
+  assert.equal(all('.recurring-badge').length, 1);
+  await click('Повторяющиеся', document.querySelector('.sidebar'));
+  const restored = all('.subscription-card').find(card => card.textContent.includes('Manual UI Service'));
+  assert.ok(restored);
+  assert.equal(store.db.prepare("SELECT next_date FROM subscriptions WHERE name='Manual UI Service'").get().next_date, '2026-12-01');
+  await step(() => restored.click());
+  await click('Убрать из повторяющихся');
+  assert.equal(all('.subscription-card').length, 2);
   await step(()=>all('.subscription-card')[0].click());await click('Убрать из повторяющихся');assert.equal(all('.subscription-card').length,1);
   assert.equal(all('[role="alert"]').length,0);
   await click('Настройки',document.querySelector('.sidebar'));
@@ -150,5 +191,50 @@ test('interface completes sample → correct/confirm/reject → reminder → set
   await click('Забыли пароль?');await input('#recovery-code',recovery);await input('#auth-password','Mx26!c');await input('#auth-confirm','Mx26!c');await click('Восстановить пароль');assert.match(text(),/Ваш резервный код/);
   await step(()=>document.querySelector('.recovery-card input[type="checkbox"]').click());await click('Продолжить');
   await input('#auth-password','Mx26!c');await click('Войти');assert.match(text(),/Добрый день, Dana/);assert.equal(all('.subscription-card').length,1);
+  await click('ИИ-ассистент', document.querySelector('.sidebar'));
+  await click('Проверь подписки');
+  const assistantLog = document.querySelector('.ai-messages');
+  assert.match(assistantLog.textContent, /Локальная аналитика/);
+  assert.match(assistantLog.textContent, /Подтверждённых подписок: 1/);
+  await click('Симулятор экономии', document.querySelector('.sidebar'));
+  await input('.savings-controls input:nth-of-type(1)', '25');
+  const savings = document.querySelector('.savings-result');
+  assert.match(savings.textContent, /Гипотетическая экономия/);
+  assert.notEqual(savings.querySelector('dd strong').textContent, '—');
+  await input('.savings-controls label:nth-child(1) select', '2026-11');
+  await input('.savings-controls label:nth-child(2) select', 'Подписки');
+  const expenses = savings.querySelector('.savings-expenses');
+  await step(() => expenses.querySelector('summary').click());
+  assert.equal(expenses.open, true);
+  assert.match(expenses.textContent, /Manual UI Service/);
+  assert.ok(all('.savings-expenses time').every(time => time.dateTime.startsWith('2026-11-')));
+  await input('.savings-controls label:nth-child(1) select', '2026-10');
+  assert.doesNotMatch(expenses.textContent, /Manual UI Service/);
+  assert.ok(all('.savings-expenses time').every(time => time.dateTime.startsWith('2026-10-')));
+  await input('.savings-controls label:nth-child(3) input', '101');
+  assert.match(text(), /целый процент от 0 до 100/);
+  assert.equal(savings.querySelector('dd strong').textContent, '—');
+
+  await click('Финансовая грамотность', document.querySelector('.sidebar'));
+  assert.equal(all('.publication').length, 4);
+  assert.equal(document.querySelector('.publication a[href*="fingramota.kz"]').target, '_blank');
+  assert.match(text(), /Пресс-релиз Нацбанка/);
+  newsAvailable = false;
+  await click('Симулятор экономии', document.querySelector('.sidebar'));
+  await click('Финансовая грамотность', document.querySelector('.sidebar'));
+  assert.equal(all('.publication').length, 3);
+  assert.match(text(), /Новости временно недоступны/);
+  await click('Настройки', document.querySelector('.sidebar'));
+  await input('.interface-controls select:first-of-type', 'en');
+  newsAvailable = true;
+  await click('Financial education', document.querySelector('.sidebar'));
+  assert.match(text(), /National Bank press release/);
+  const educationLinks = all('.education-section:first-child .publication a');
+  assert.equal(educationLinks.length, 3);
+  assert.ok(educationLinks.every(link => link.href.startsWith('https://www.canada.ca/en/')));
+  assert.match(text(), /Original in English/);
+  assert.doesNotMatch(text(), /Fingramota\.kz/);
+  await click('Settings', document.querySelector('.sidebar'));
+  await input('.interface-controls select:first-of-type', 'ru');
   store.db.exec('DELETE FROM sessions');await step(()=>window.dispatchEvent(new window.Event('focus')));assert.equal(all('.app-shell').length,0);assert.match(text(),/С возвращением/);
 });

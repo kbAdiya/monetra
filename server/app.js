@@ -1,4 +1,5 @@
 import { answerAssistant } from './assistant.js';
+import { createFinancialNews } from './financialNews.js';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -21,7 +22,7 @@ function paymentInput(input) {
   if(input.reminderEnabled!==undefined && typeof input.reminderEnabled!=='boolean') throw new InputError('Некорректная настройка напоминания.');
   return {name,amountMinor,nextDate:input.nextDate,anchorDay:Number(input.nextDate.slice(8,10)),reminderEnabled:input.reminderEnabled ?? true};
 }
-export function createApp({store=createStore(), clock=()=>todayInZone(), staticDir=resolve('dist'), authOptions={}}={}) {
+export function createApp({store=createStore(), clock=()=>todayInZone(), staticDir=resolve('dist'), authOptions={}, financialNews=createFinancialNews()}={}) {
   const auth=createAuth(store,authOptions);
   const assistantLimits=new Map();
   const server=http.createServer(async(req,res)=>{
@@ -40,6 +41,9 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
       const authResult=await auth.handle(req,res,url.pathname,body,clock());
       if(authResult.handled) return json(authResult.status,authResult.data);
       const id=authResult.id;
+      if (req.method === 'GET' && url.pathname === '/api/financial-news') {
+        return json(200, await financialNews(url.searchParams.get('lang')));
+      }
       if(req.method==='POST' && url.pathname==='/api/assistant') {
         const now=Date.now();
         for(const [user,entry] of assistantLimits) if(now-entry.start>=60000) assistantLimits.delete(user);
@@ -69,12 +73,12 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
             store.db.prepare('UPDATE subscriptions SET name=?,amount_minor=? WHERE id=? AND user_id=?').run(input.name,Math.abs(input.amountMinor),sub.id,id);
           }
           store.db.prepare('UPDATE transactions SET name=?,amount_minor=?,category=?,occurred_at=?,note=? WHERE id=? AND user_id=?').run(input.name,input.amountMinor,input.category,input.occurredAt,input.note,txMatch[1],id);
+          if (!matches.length && input.recurring) store.enableRecurrence(id, input);
         });
         return json(200,store.state(id,clock()));
       }
       if(req.method==='DELETE' && txMatch) {
-        const changes=store.db.prepare('DELETE FROM transactions WHERE id=? AND user_id=?').run(txMatch[1],id).changes;
-        if(!changes) throw new InputError('Операция не найдена.',404);
+        store.atomic(() => store.deleteTransaction(id, txMatch[1]));
         return json(200,store.state(id,clock()));
       }
       if(req.method==='POST' && url.pathname==='/api/samples') {

@@ -1,7 +1,10 @@
 import Assistant from './Assistant.jsx';
+import FinancialEducation from './FinancialEducation.jsx';
+import SavingsSimulator from './SavingsSimulator.jsx';
+import { BookOpen, Calculator } from 'lucide-react';
 import { downloadTransactionReport } from './transactionReport.js';
 import { InterfaceProvider, InterfaceSettings, useInterface } from './Interface.jsx';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, BriefcaseBusiness, CarFront, ChevronDown, Cloud, Coffee, CreditCard, LayoutDashboard, ListFilter, Music2, Play, Plus, Search, Settings, ShoppingBasket, Sparkles, Trash2, TrendingUp, Tv, WalletCards, X, CalendarClock, Bell, Pencil, Check, Download } from 'lucide-react';
 import { categories, subscriptionTemplates } from './data.js';
 import { request, clearAuth } from './api.js';
@@ -119,7 +122,7 @@ export default function App() {
   return <InterfaceProvider><Monetra /></InterfaceProvider>;
 }
 
-const pages = [['dashboard', 'Обзор', LayoutDashboard], ['operations', 'Операции', CreditCard], ['recurring', 'Повторяющиеся', CalendarClock], ['analytics', 'Аналитика', TrendingUp], ['assistant', 'ИИ-ассистент', Sparkles], ['settings', 'Настройки', Settings]];
+const pages = [['dashboard', 'Обзор', LayoutDashboard], ['operations', 'Операции', CreditCard], ['recurring', 'Повторяющиеся', CalendarClock], ['analytics', 'Аналитика', TrendingUp], ['assistant', 'ИИ-ассистент', Sparkles], ['simulator', 'Симулятор экономии', Calculator], ['education', 'Финансовая грамотность', BookOpen], ['settings', 'Настройки', Settings]];
 const pageFromLocation = () => {
   const id = window.location.hash.slice(1);
   return pages.some(([page]) => page === id) ? id : 'dashboard';
@@ -138,11 +141,11 @@ function Monetra() {
     setState(finance);
     if (code) setRecoveryCode(code);
   }
-  function endSession(message) {
+  const endSession = useCallback(message => {
     revision.current++;
     clearAuth(); setState(null); setModal(false);
     setAuthStatus('guest'); setRecoveryCode(null); setError(''); setNotice(''); setAuthMessage(message || '');
-  }
+  }, []);
   function authenticated(data) {
     revision.current++; applyState(data); setAuthStatus('authenticated');
     setAuthMessage(''); setError(''); setNotice('');
@@ -243,6 +246,8 @@ function Monetra() {
           {page === 'recurring' && <SubscriptionManager state={state} actions={actions} busy={busy} error={error} suggestions={<Suggestions items={state.suggestions} review={actions.review} busy={busy} today={state.today} />} />}
           {page === 'analytics' && <Analytics state={state} />}
           {page === 'assistant' && <Assistant onSessionExpired={endSession} />}
+          {page === 'simulator' && <SavingsSimulator transactions={state.transactions} today={state.today} openTransaction={() => setModal(true)} />}
+          {page === 'education' && <FinancialEducation onSessionExpired={endSession} />}
           {page === 'settings' && <SettingsPage state={state} busy={busy} save={value => mutate('/profile', 'PATCH', value, t("Настройки сохранены."))} importLocal={transactions => mutate('/import-local', 'POST', { transactions }, t("История перенесена в базу данных."))} onAuthResult={data => { revision.current++; applyState(data); }} onLogout={logout} onSecurityBusy={authBusy} />}
         </>}
       </PageView>

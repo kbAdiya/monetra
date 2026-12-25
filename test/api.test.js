@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { createApp } from '../server/app.js';
 import { createStore } from '../server/store.js';
 
-async function setup(t, store=createStore(':memory:')) {
-  const {server}=createApp({store,clock:()=> '2026-11-01'});server.listen(0,'127.0.0.1');await once(server,'listening');
+async function setup(t, store=createStore(':memory:'), clock=()=> '2026-11-01') {
+  const {server}=createApp({store,clock});server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));store.close();});
   const base=`http://127.0.0.1:${server.address().port}`;
   let clientNumber=0;
@@ -116,6 +116,62 @@ test('recording an actual payment is idempotent and preserves month-end billing'
   data=(await api(`/subscriptions/${id}/payments`,'POST',value)).data;assert.equal(data.transactions.length,1);assert.equal(data.subscriptions[0].nextDate,'2026-02-28');
   data=(await api(`/subscriptions/${id}/payments`,'POST',{expectedDate:'2026-02-28',expectedPrice:3000,occurredAt:'2026-02-28T12:00'})).data;assert.equal(data.transactions.length,2);assert.equal(data.subscriptions[0].nextDate,'2026-03-31');assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM subscription_payments').get().n,2);
 });
+test('deleting a recorded payment restores its due date and allows payment again', async t => {
+  const { client } = await setup(t, undefined, () => '2027-01-26');
+  const api = client();
+  const { data: created } = await api('/subscriptions', 'POST', { name: 'Service', price: 3000, nextDate: '2026-12-26' });
+  const id = created.subscriptions[0].id;
+  const record = date => api(`/subscriptions/${id}/payments`, 'POST', {
+    expectedDate: date, expectedPrice: 3000, occurredAt: `${date}T12:00`,
+  });
+  const december = (await record('2026-12-26')).data.transactions[0];
+  const { data: paid } = await record('2027-01-26');
+  assert.equal(paid.subscriptions[0].nextDate, '2027-02-26');
+  assert.equal(paid.forecastTotal, 0);
+  const { status, data: restored } = await api(`/transactions/${paid.transactions[0].id}`, 'DELETE');
+  assert.equal(status, 200);
+  assert.deepEqual(restored.transactions.map(tx => tx.id), [december.id]);
+  assert.equal(restored.subscriptions[0].nextDate, '2027-01-26');
+  assert.equal(restored.forecastTotal, 3000);
+  assert.deepEqual(restored.reminders.map(item => item.id), [id]);
+
+  const { data: recordedAgain } = await record('2027-01-26');
+  assert.equal(recordedAgain.transactions.length, 2);
+  assert.equal(recordedAgain.subscriptions[0].nextDate, '2027-02-26');
+  const { data: earlierDeleted } = await api(`/transactions/${december.id}`, 'DELETE');
+  assert.equal(earlierDeleted.subscriptions[0].nextDate, '2027-02-26');
+  const { data: unpaid } = await api(`/transactions/${recordedAgain.transactions[0].id}`, 'DELETE');
+  assert.equal(unpaid.subscriptions[0].nextDate, '2026-12-26');
+  assert.equal(unpaid.transactions.length, 0);
+});
+
+test('reopening a legacy database repairs a deleted payment and preserves a manually changed date', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'monetra-test-'));
+  const file = join(dir, 'db.sqlite');
+  let store = createStore(file);
+  try {
+    const id = store.createUser();
+    for (const [name, anchorDay] of [['Repair', 31], ['Manual date', 26]]) {
+      store.confirm(id, name, {
+        name, amountMinor: 300000, nextDate: `2026-01-${anchorDay}`, anchorDay, source: 'manual',
+      });
+      const subscription = store.subscriptions(id).find(item => item.name === name);
+      store.atomic(() => store.recordPayment(id, subscription.id, {
+        expectedDate: subscription.nextDate, expectedPrice: 3000, occurredAt: `${subscription.nextDate}T12:00`,
+      }, '2026-02-28'));
+    }
+    store.db.prepare("UPDATE subscriptions SET next_date='2026-03-26' WHERE name='Manual date'").run();
+    store.db.prepare('DELETE FROM transactions WHERE user_id=?').run(id);
+    store.close();
+    store = createStore(file);
+    const dates = Object.fromEntries(store.subscriptions(id).map(item => [item.name, item.nextDate]));
+    assert.deepEqual(dates, { Repair: '2026-01-31', 'Manual date': '2026-03-26' });
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('payment recording rejects stale schedules and invalid dates without partial writes',async t=>{
   const {client}=await setup(t),api=client();const data=(await api('/subscriptions','POST',{name:'Service',price:3000,nextDate:'2026-11-01'})).data,id=data.subscriptions[0].id;
   const value={expectedDate:'2026-11-01',expectedPrice:3000,occurredAt:'2026-11-01T12:00'};
