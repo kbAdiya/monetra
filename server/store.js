@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { analyzeBalance } from '../shared/financialAnalysis.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -246,14 +247,9 @@ export function createStore(path = 'data/monetra.sqlite') {
       // Check available balance
       const today = todayInZone();
 
-      const balanceMinor = transactions(id)
-        .filter(item => item.occurredAt.slice(0, 10) <= today)
-        .reduce((sum, item) => sum + item.amountMinor, 0);
-
-      const reservedMinor = savingsChallenges(id)
-        .reduce((sum, item) => sum + item.savedMinor, 0);
-
-      const availableMinor = balanceMinor - reservedMinor;
+      const { availableMinor } = analyzeBalance({
+        transactions: transactions(id), savingsChallenges: savingsChallenges(id), today
+      });
 
       if (amountMinor > availableMinor) {
         throw new InputError(

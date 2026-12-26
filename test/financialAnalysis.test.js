@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeTransactions, financialHealth } from '../shared/financialAnalysis.js';
+import { analyzeBalance, analyzeTransactions, financialHealth } from '../shared/financialAnalysis.js';
 
 const today = '2026-03-31';
 const tx = (amountMinor, day = today, category = 'Food') =>
@@ -15,6 +15,17 @@ test('period totals use minor units, inclusive dates and descending category amo
   assert.equal(analyzeTransactions(rows, today).expenseMinor, 40);
   assert.equal(analyzeTransactions(rows, today, 'year').expenseMinor, 42);
   assert.equal(analyzeTransactions(rows, today, 'all').netMinor, 56);
+});
+
+test('a 17% deficit yields 4.5 cash flow points rounded up to 5', () => {
+  assert.equal(financialHealth([tx(30000), tx(-35100)], today).score, 5);
+});
+
+test('challenge funds reduce spendable balance once and future income is excluded', () => {
+  const transactions = [tx(10000), tx(-2000), tx(9000, '2026-04-01')];
+  const savingsChallenges = [{ savedMinor: 1000 }, { savedMinor: 500 }];
+  assert.deepEqual(analyzeBalance({ today, transactions, savingsChallenges }),
+    { balanceMinor: 8000, reservedMinor: 1500, availableMinor: 6500 });
 });
 
 test('missing income or expenses does not fabricate a score', () => {

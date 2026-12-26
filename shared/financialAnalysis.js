@@ -32,6 +32,13 @@ function summarize(transactions, start, end) {
     categories: [...costs].sort((a, b) => b[1] - a[1]) };
 }
 
+// Challenge deposits reserve funds without creating an expense.
+export function analyzeBalance({ transactions, today, savingsChallenges = [] }) {
+  const { netMinor: balanceMinor } = analyzeTransactions(transactions, today, 'all');
+  const reservedMinor = savingsChallenges.reduce((sum, item) => sum + item.savedMinor, 0);
+  return { balanceMinor, reservedMinor, availableMinor: balanceMinor - reservedMinor };
+}
+
 export function financialHealth(transactions, today) {
   const summary = summarize(transactions, shiftDay(today, -89), today);
   const periods = [60, 30, 0].map(offset =>
@@ -42,7 +49,9 @@ export function financialHealth(transactions, today) {
   if (!summary.incomeMinor || !summary.expenseMinor) return { ...result, score: null };
 
   // Monetra's heuristic: break-even earns half the cash-flow points.
-  const cashFlow = Math.round(Math.min(60, Math.max(0, 30 + 150 * summary.retainedShare)));
+  // Scale minor units before division so half-point ties survive rounding.
+  const adjustment = (150 * summary.netMinor) / summary.incomeMinor;
+  const cashFlow = Math.round(Math.min(60, Math.max(0, 30 + adjustment)));
   const consistency = Math.round(40 * balanced / active.length);
   return { ...result, cashFlow, consistency, score: cashFlow + consistency };
 }

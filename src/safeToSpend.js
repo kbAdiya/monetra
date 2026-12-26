@@ -1,4 +1,5 @@
 
+import { analyzeBalance } from '../shared/financialAnalysis.js';
 import {
   validDate,
   dayDifference,
@@ -28,14 +29,7 @@ export function calculateSafeToSpend(
 
   const days = dayDifference(nextIncomeDate, today);
 
-  // Current balance
-  const balanceMinor = state.transactions
-    .filter(item => item.occurredAt.slice(0, 10) <= today)
-    .reduce((sum, item) => sum + item.amountMinor, 0);
-
-  // Reserved savings
-  const savingsMinor = (state.savingsChallenges || [])
-    .reduce((sum, item) => sum + item.savedMinor, 0);
+  const { balanceMinor, reservedMinor, availableMinor: unreservedMinor } = analyzeBalance(state);
 
   // Upcoming recurring payments
   let subscriptionsMinor = 0;
@@ -62,15 +56,14 @@ export function calculateSafeToSpend(
 
   // Available money
   const availableMinor =
-    balanceMinor -
-    savingsMinor -
+    unreservedMinor -
     subscriptionsMinor -
     plannedMinor;
 
   return {
     days,
     balance: balanceMinor / 100,
-    savings: savingsMinor / 100,
+    savings: reservedMinor / 100,
     subscriptions: subscriptionsMinor / 100,
     plannedExpenses: plannedMinor / 100,
 
