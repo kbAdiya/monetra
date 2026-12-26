@@ -52,7 +52,50 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
         entry.count++;assistantLimits.set(id,entry);
         return json(200,await answerAssistant(await body(req),store.state(id,clock())));
       }
+
       if(req.method==='GET' && url.pathname==='/api/state') return json(200,store.state(id,clock()));
+      
+      // Savings Challenges API
+
+      if (req.method === 'GET' && url.pathname === '/api/savings-challenges') {
+        return json(200, store.savingsChallenges(id));
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/savings-challenges') {
+        const input = await body(req);
+
+        store.createSavingsChallenge(id, input, clock());
+
+        return json(201, store.savingsChallenges(id));
+      }
+
+      const challengeSavingsMatch = url.pathname.match(
+        /^\/api\/savings-challenges\/([^/]+)\/savings$/
+      );
+
+      if (req.method === 'POST' && challengeSavingsMatch) {
+        const input = await body(req);
+
+        store.addChallengeSavings(
+          id,
+          challengeSavingsMatch[1],
+          input.amount
+        );
+
+        return json(200, store.savingsChallenges(id));
+      }
+
+      const challengeMatch = url.pathname.match(
+        /^\/api\/savings-challenges\/([^/]+)$/
+      );
+
+      if (req.method === 'DELETE' && challengeMatch) {
+        store.deleteSavingsChallenge(id, challengeMatch[1]);
+
+        return json(200, store.savingsChallenges(id));
+      }
+
+
       if(req.method==='POST' && url.pathname==='/api/transactions') {
         const input=validateTransaction(await body(req),clock());
         store.atomic(()=>store.add(id,input));return json(201,store.state(id,clock()));

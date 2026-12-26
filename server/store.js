@@ -13,7 +13,27 @@ export function createStore(path = 'data/monetra.sqlite') {
     CREATE INDEX IF NOT EXISTS tx_user ON transactions(user_id, occurred_at);
     CREATE TABLE IF NOT EXISTS decisions (user_id TEXT NOT NULL REFERENCES users(id), pattern_key TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(user_id,pattern_key));
     CREATE TABLE IF NOT EXISTS subscriptions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), pattern_key TEXT NOT NULL, name TEXT NOT NULL, amount_minor INTEGER NOT NULL, next_date TEXT NOT NULL, anchor_day INTEGER NOT NULL, reminder_enabled INTEGER NOT NULL DEFAULT 1, UNIQUE(user_id,pattern_key));`);
-  // Additive migration preserves existing anonymous profiles and all finance records.
+
+  // Savings challenges
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS savings_challenges (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      target_minor INTEGER NOT NULL CHECK(target_minor > 0),
+      saved_minor INTEGER NOT NULL DEFAULT 0 CHECK(saved_minor >= 0),
+      start_date TEXT NOT NULL,
+      deadline TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      CHECK(saved_minor <= target_minor),
+      CHECK(deadline >= start_date)
+    );
+
+    CREATE INDEX IF NOT EXISTS savings_challenges_user
+      ON savings_challenges(user_id);
+  `);
+
+    // Additive migration preserves existing anonymous profiles and all finance records.
   const columns = new Set(db.prepare('PRAGMA table_info(users)').all().map(x => x.name));
   for (const [name, type] of [['email', 'TEXT'], ['password_hash', 'TEXT'], ['recovery_hash', 'TEXT']]) {
     if (!columns.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
@@ -137,11 +157,144 @@ export function createStore(path = 'data/monetra.sqlite') {
     }
     return txId;
   }
+
+  // Savings Challenges
+
+  function savingsChallenges(id) {
+    return db.prepare(`
+      SELECT id, name,
+        target_minor AS targetMinor,
+        saved_minor AS savedMinor,
+        start_date AS startDate,
+        deadline,
+        created_at AS createdAt
+      FROM savings_challenges
+      WHERE user_id=?
+      ORDER BY created_at DESC
+    `).all(id);
+  }
+
+  function createSavingsChallenge(id, input, today = todayInZone()) {
+    const name = typeof input?.name === 'string'
+      ? input.name.trim()
+      : '';
+
+    if (!name || name.length > 100) {
+      throw new InputError('Укажите название челленджа.');
+    }
+
+    const targetMinor = Math.round(input.target * 100);
+
+    if (
+      typeof input.target !== 'number' ||
+      !Number.isSafeInteger(targetMinor) ||
+      targetMinor <= 0
+    ) {
+      throw new InputError('Укажите корректную целевую сумму.');
+    }
+
+    if (!validDate(input.deadline) || input.deadline < today) {
+      throw new InputError('Укажите корректную дату завершения.');
+    }
+
+    const challengeId = randomUUID();
+
+    db.prepare(`
+      INSERT INTO savings_challenges
+      (id, user_id, name, target_minor, saved_minor,
+       start_date, deadline, created_at)
+      VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+    `).run(
+      challengeId,
+      id,
+      name,
+      targetMinor,
+      today,
+      input.deadline,
+      new Date().toISOString()
+    );
+
+    return challengeId;
+  }
+
+  function addChallengeSavings(id, challengeId, amount) {
+    const amountMinor = Math.round(amount * 100);
+
+    if (
+      typeof amount !== 'number' ||
+      !Number.isSafeInteger(amountMinor) ||
+      amountMinor <= 0
+    ) {
+      throw new InputError('Укажите корректную сумму пополнения.');
+    }
+
+    return atomic(() => {
+      const challenge = db.prepare(`
+        SELECT target_minor, saved_minor
+        FROM savings_challenges
+        WHERE id=? AND user_id=?
+      `).get(challengeId, id);
+
+      if (!challenge) {
+        throw new InputError('Челлендж не найден.', 404);
+      }
+
+      if (amountMinor > challenge.target_minor - challenge.saved_minor) {
+        throw new InputError('Сумма превышает остаток до цели.');
+      }
+
+      db.prepare(`
+        UPDATE savings_challenges
+        SET saved_minor = saved_minor + ?
+        WHERE id=? AND user_id=?
+      `).run(amountMinor, challengeId, id);
+    });
+  }
+
+  function deleteSavingsChallenge(id, challengeId) {
+    const result = db.prepare(`
+      DELETE FROM savings_challenges
+      WHERE id=? AND user_id=?
+    `).run(challengeId, id);
+
+    if (!result.changes) {
+      throw new InputError('Челлендж не найден.', 404);
+    }
+  }
+
+
   function state(id, today = todayInZone()) {
     const tx = transactions(id);
     const subs = subscriptions(id).map(s=>{ const raw=db.prepare('SELECT pattern_key FROM subscriptions WHERE id=? AND user_id=?').get(s.id,id); return {...s,hasHistory:tx.some(x=>x.amountMinor<0 && (patternKey(x.name,x.amountMinor)===raw.pattern_key || (merchantKey(x.name)===merchantKey(s.name) && Math.abs(x.amountMinor)===Math.round(s.price*100))))}; });
     const profile = user(id);
-    return { profile, today, transactions:tx.map(x=>({...x,amount:x.amountMinor/100,recurring:x.amountMinor<0 && subs.some(s=>merchantKey(s.name)===merchantKey(x.name) && Math.round(s.price*100)===Math.abs(x.amountMinor))})), subscriptions:subs, suggestions:suggestions(id), rejectedSuggestions:rejectedSuggestions(id), reminders:eligibleReminders(subs.filter(x=>x.reminderEnabled),profile.reminderDays,today), forecastTotal:subs.filter(x=>validDate(x.nextDate) && dayDifference(x.nextDate,today)>=0 && dayDifference(x.nextDate,today)<=30).reduce((sum,x)=>sum+Math.round(x.price*100),0)/100 };
+    return { profile, today, savingsChallenges: savingsChallenges(id), transactions:tx.map(x=>({...x,amount:x.amountMinor/100,recurring:x.amountMinor<0 && subs.some(s=>merchantKey(s.name)===merchantKey(x.name) && Math.round(s.price*100)===Math.abs(x.amountMinor))})), subscriptions:subs, suggestions:suggestions(id), rejectedSuggestions:rejectedSuggestions(id), reminders:eligibleReminders(subs.filter(x=>x.reminderEnabled),profile.reminderDays,today), forecastTotal:subs.filter(x=>validDate(x.nextDate) && dayDifference(x.nextDate,today)>=0 && dayDifference(x.nextDate,today)<=30).reduce((sum,x)=>sum+Math.round(x.price*100),0)/100 };
   }
-  return { db, atomic, user, transactions, subscriptions, suggestions, rejectedSuggestions, confirm, recordPayment, deleteTransaction, add, enableRecurrence, state, createUser:()=>{const id=randomUUID();db.prepare('INSERT INTO users(id,name) VALUES(?,?)').run(id,'Айгерим');return id;}, close:()=>db.close() };
+  
+  return {
+    db,
+    atomic,
+    user,
+    transactions,
+    subscriptions,
+    suggestions,
+    rejectedSuggestions,
+    confirm,
+    recordPayment,
+    deleteTransaction,
+    add,
+    enableRecurrence,
+    state,
+    savingsChallenges,
+    createSavingsChallenge,
+    addChallengeSavings,
+    deleteSavingsChallenge,
+    createUser: () => {
+      const id = randomUUID();
+      db.prepare('INSERT INTO users(id,name) VALUES(?,?)')
+        .run(id, 'Айгерим');
+      return id;
+    },
+    close: () => db.close()
+  };
+
 }
