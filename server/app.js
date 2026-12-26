@@ -66,7 +66,7 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
 
         store.createSavingsChallenge(id, input, clock());
 
-        return json(201, store.savingsChallenges(id));
+        return json(201, store.state(id, clock()));
       }
 
       const challengeSavingsMatch = url.pathname.match(
@@ -82,7 +82,7 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
           input.amount
         );
 
-        return json(200, store.savingsChallenges(id));
+        return json(200, store.state(id, clock()));
       }
 
       const challengeMatch = url.pathname.match(
@@ -92,7 +92,7 @@ export function createApp({store=createStore(), clock=()=>todayInZone(), staticD
       if (req.method === 'DELETE' && challengeMatch) {
         store.deleteSavingsChallenge(id, challengeMatch[1]);
 
-        return json(200, store.savingsChallenges(id));
+        return json(200, store.state(id, clock()));
       }
 
 

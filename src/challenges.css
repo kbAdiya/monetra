@@ -1,0 +1,103 @@
+
+.challenge-summary,
+.challenge-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin-bottom: 24px;
+}
+
+.challenge-summary h2 {
+  font-size: 30px;
+  margin: 8px 0 0;
+}
+
+.challenge-create {
+  margin-bottom: 24px;
+}
+
+.challenge-create .primary-button {
+  align-self: end;
+}
+
+.challenge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.challenge-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.challenge-header h2,
+.challenge-header p {
+  margin: 0;
+}
+
+.challenge-status {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.challenge-amount {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.challenge-amount strong {
+  font-size: 26px;
+}
+
+.challenge-card progress {
+  width: 100%;
+  height: 10px;
+  border: none;
+  border-radius: 20px;
+  overflow: hidden;
+  appearance: none;
+}
+
+.challenge-card progress::-webkit-progress-bar {
+  background: rgba(128, 128, 128, 0.15);
+  border-radius: 20px;
+}
+
+.challenge-card progress::-webkit-progress-value {
+  background: #c87960;
+  border-radius: 20px;
+}
+
+.challenge-card progress::-moz-progress-bar {
+  background: #c87960;
+  border-radius: 20px;
+}
+
+.challenge-deposit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.challenge-deposit input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+@media (max-width: 760px) {
+  .challenge-summary,
+  .challenge-list {
+    grid-template-columns: 1fr;
+  }
+}
