@@ -13,6 +13,7 @@ import SubscriptionManager from './SubscriptionManager.jsx';
 import { Modal, PageView, Reveal, Toast, transitionView } from './Motion.jsx';
 import SavingsChallenges from './SavingsChallenges.jsx';
 import { PiggyBank } from 'lucide-react';
+import SafeToSpend from './SafeToSpend.jsx';
 
 const icons = { coffee: Coffee, briefcase: BriefcaseBusiness, shopping: ShoppingBasket, car: CarFront, play: Play, music: Music2, tv: Tv, cloud: Cloud };
 const dayDiff = (date, today) => Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
@@ -124,7 +125,7 @@ export default function App() {
   return <InterfaceProvider><Monetra /></InterfaceProvider>;
 }
 
-const pages = [['dashboard', 'Обзор', LayoutDashboard], ['operations', 'Операции', CreditCard], ['recurring', 'Повторяющиеся', CalendarClock], ['analytics', 'Аналитика', TrendingUp], ['assistant', 'ИИ-ассистент', Sparkles], ['simulator', 'Симулятор экономии', Calculator], ['challenges', 'Челленджи накоплений', PiggyBank], ['education', 'Финансовая грамотность', BookOpen], ['settings', 'Настройки', Settings]];
+const pages = [['dashboard', 'Обзор', LayoutDashboard], ['operations', 'Операции', CreditCard], ['recurring', 'Повторяющиеся', CalendarClock], ['analytics', 'Аналитика', TrendingUp], ['assistant', 'ИИ-ассистент', Sparkles], ['simulator', 'Симулятор экономии', Calculator], ['challenges', 'Челленджи накоплений', PiggyBank], ['safe-to-spend', 'Доступно для трат', Calculator], ['education', 'Финансовая грамотность', BookOpen], ['settings', 'Настройки', Settings]];
 const pageFromLocation = () => {
   const id = window.location.hash.slice(1);
   return pages.some(([page]) => page === id) ? id : 'dashboard';
@@ -260,6 +261,7 @@ function Monetra() {
           {page === 'assistant' && <Assistant onSessionExpired={endSession} />}
           {page === 'simulator' && <SavingsSimulator transactions={state.transactions} today={state.today} openTransaction={() => setModal(true)} />}
           {page === 'challenges' && (<SavingsChallenges state={state} actions={actions} busy={busy}/>)}
+          {page === 'safe-to-spend' && (<SafeToSpend state={state} />)}
           {page === 'education' && <FinancialEducation onSessionExpired={endSession} />}
           {page === 'settings' && <SettingsPage state={state} busy={busy} save={value => mutate('/profile', 'PATCH', value, t("Настройки сохранены."))} importLocal={transactions => mutate('/import-local', 'POST', { transactions }, t("История перенесена в базу данных."))} onAuthResult={data => { revision.current++; applyState(data); }} onLogout={logout} onSecurityBusy={authBusy} />}
         </>}
