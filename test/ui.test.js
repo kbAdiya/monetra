@@ -84,6 +84,14 @@ test('interface completes sample → correct/confirm/reject → reminder → set
   assert.equal(document.querySelector('.page-view').dataset.page,'dashboard','latest navigation wins while a view transition is pending');
   delete document.startViewTransition;
   await click('Загрузить примеры');assert.equal(all('.suggestion').length,3);assert.equal(all('.subscription-card').length,0);
+  await click('Аналитика', document.querySelector('.sidebar'));
+  const score = () => document.querySelector('.health-ring strong').textContent;
+  assert.match(score(), /^\d+$/);
+  const initialScore = score();
+  assert.equal(all('.health-period').length, 3);
+  await click('Неделя', document.querySelector('.period-tabs'));
+  assert.equal(score(), initialScore);
+  await click('Обзор', document.querySelector('.sidebar'));
   const first=all('.suggestion')[0];await click('Исправить',first);
   await input('.payment-editor input[type="number"]','3500.25');await input('.payment-editor input[type="date"]','2026-11-02');
   await click('Сохранить и подтвердить');assert.equal(all('.subscription-card').length,1);assert.equal(all('.suggestion').length,2);assert.match(text(),/Проверьте предстоящие оплаты/);assert.match(document.querySelector('.upcoming-total').textContent,/3\s*500,25/);
