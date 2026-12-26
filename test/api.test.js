@@ -194,3 +194,199 @@ test('team transaction editing still updates a linked schedule without changing 
   const result=await api('/transactions/'+data.transactions[0].id,'PATCH',payment('2026-10-04T12:00',{name:'Updated service',amount:-3500,note:'Updated note'}));
   assert.equal(result.status,200);assert.equal(result.data.transactions[0].note,'Updated note');assert.equal(result.data.subscriptions[0].name,'Updated service');assert.equal(result.data.subscriptions[0].price,3500);assert.equal(result.data.subscriptions[0].nextDate,'2026-11-03');
 });
+
+
+const challengeInput = {
+  name: 'Travel',
+  target: 50000,
+  deadline: '2027-07-01'
+};
+
+test('creates and retrieves savings challenge', async t => {
+  const { client } = await setup(t);
+  const api = client();
+
+  const response = await api(
+    '/savings-challenges', 'POST', challengeInput
+  );
+
+  assert.equal(response.status, 201);
+
+  const challenge = response.data.savingsChallenges[0];
+
+  assert.equal(challenge.name, 'Travel');
+  assert.equal(challenge.targetMinor, 5000000);
+  assert.equal(challenge.savedMinor, 0);
+
+  const result = await api('/savings-challenges');
+
+  assert.equal(result.status, 200);
+  assert.equal(result.data.length, 1);
+  assert.equal(result.data[0].id, challenge.id);
+});
+
+test('rejects invalid savings challenge', async t => {
+  const { client } = await setup(t);
+  const api = client();
+
+  for (const input of [
+    { ...challengeInput, name: '' },
+    { ...challengeInput, target: -100 },
+    { ...challengeInput, target: 0 },
+    { ...challengeInput, deadline: '2026-01-01' },
+    { ...challengeInput, deadline: '2027-02-30' }
+  ]) {
+    const response = await api(
+      '/savings-challenges', 'POST', input
+    );
+
+    assert.equal(response.status, 400);
+  }
+
+  const result = await api('/savings-challenges');
+
+  assert.equal(result.data.length, 0);
+});
+
+test('adds savings and completes challenge', async t => {
+  const { client } = await setup(t);
+  const api = client();
+
+  const income = await api('/transactions', 'POST', {
+    name: 'Income',
+    amount: 100000,
+    category: 'Подписки',
+    occurredAt: '2026-10-25T12:00'
+  });
+
+  assert.equal(income.status, 201);
+
+  const created = await api(
+    '/savings-challenges', 'POST', challengeInput
+  );
+
+  const id = created.data.savingsChallenges[0].id;
+
+  let result = await api(
+    `/savings-challenges/${id}/savings`,
+    'POST', { amount: 20000 }
+  );
+
+  assert.equal(result.status, 200);
+  assert.equal(
+    result.data.savingsChallenges[0].savedMinor,
+    2000000
+  );
+
+  result = await api(
+    `/savings-challenges/${id}/savings`,
+    'POST', { amount: 30000 }
+  );
+
+  assert.equal(result.status, 200);
+  assert.equal(
+    result.data.savingsChallenges[0].savedMinor,
+    5000000
+  );
+});
+
+test('rejects savings above challenge target', async t => {
+  const { client } = await setup(t);
+  const api = client();
+
+  const created = await api(
+    '/savings-challenges', 'POST', challengeInput
+  );
+
+  const id = created.data.savingsChallenges[0].id;
+
+  const result = await api(
+    `/savings-challenges/${id}/savings`,
+    'POST', { amount: 60000 }
+  );
+
+  assert.equal(result.status, 400);
+
+  const state = await api('/state');
+
+  assert.equal(
+    state.data.savingsChallenges[0].savedMinor, 0
+  );
+});
+
+test('rejects savings with insufficient balance', async t => {
+  const { client } = await setup(t);
+  const api = client();
+
+  const created = await api(
+    '/savings-challenges', 'POST', challengeInput
+  );
+
+  const id = created.data.savingsChallenges[0].id;
+
+  const result = await api(
+    `/savings-challenges/${id}/savings`,
+    'POST', { amount: 10000 }
+  );
+
+  assert.equal(result.status, 400);
+
+  const state = await api('/state');
+
+  assert.equal(
+    state.data.savingsChallenges[0].savedMinor, 0
+  );
+});
+
+test('deletes savings challenge', async t => {
+  const { client } = await setup(t);
+  const api = client();
+
+  const created = await api(
+    '/savings-challenges', 'POST', challengeInput
+  );
+
+  const id = created.data.savingsChallenges[0].id;
+
+  const result = await api(
+    `/savings-challenges/${id}`, 'DELETE'
+  );
+
+  assert.equal(result.status, 200);
+  assert.equal(result.data.savingsChallenges.length, 0);
+});
+
+test('users cannot access another user savings challenge', async t => {
+  const { client } = await setup(t);
+
+  const a = client();
+  const b = client();
+
+  const created = await a(
+    '/savings-challenges', 'POST', challengeInput
+  );
+
+  const id = created.data.savingsChallenges[0].id;
+
+  const list = await b('/savings-challenges');
+
+  assert.equal(list.data.length, 0);
+
+  const deposit = await b(
+    `/savings-challenges/${id}/savings`,
+    'POST', { amount: 1000 }
+  );
+
+  assert.equal(deposit.status, 404);
+
+  const deleted = await b(
+    `/savings-challenges/${id}`, 'DELETE'
+  );
+
+  assert.equal(deleted.status, 404);
+
+  const original = await a('/savings-challenges');
+
+  assert.equal(original.data.length, 1);
+});
+
