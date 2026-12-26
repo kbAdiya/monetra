@@ -1,11 +1,17 @@
-import { analyzeTransactions } from '../shared/financialAnalysis.js';
 import { InputError } from './domain.js';
 
 export function summarizeFinance(state) {
-  const { count, incomeMinor, expenseMinor, netMinor, categories } = analyzeTransactions(state.transactions, state.today);
-  return { month: state.today.slice(0, 7), count, income: incomeMinor / 100,
-    expenses: expenseMinor / 100, net: netMinor / 100,
-    categories: categories.map(([category, amount]) => ({ category, amount: amount / 100 })),
+  const month = state.today.slice(0, 7);
+  const categories = new Map();
+  let income = 0, expenses = 0, count = 0;
+  for (const tx of state.transactions) {
+    if (tx.occurredAt.slice(0, 7) !== month) continue;
+    count++;
+    if (tx.amountMinor > 0) income += tx.amountMinor;
+    else { const cost = -tx.amountMinor; expenses += cost; categories.set(tx.category, (categories.get(tx.category) || 0) + cost); }
+  }
+  return { month, count, income: income/100, expenses: expenses/100, net: (income-expenses)/100,
+    categories: [...categories].sort((a,b)=>b[1]-a[1]).map(([category, amount])=>({category, amount:amount/100})),
     subscriptionCount: state.subscriptions.length, monthlySubscriptions: state.subscriptions.reduce((sum,s)=>sum+Math.round(s.price*100),0)/100,
     forecast30Days: state.forecastTotal };
 }
