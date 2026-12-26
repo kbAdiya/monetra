@@ -243,6 +243,24 @@ export function createStore(path = 'data/monetra.sqlite') {
         throw new InputError('Сумма превышает остаток до цели.');
       }
 
+      // Check available balance
+      const today = todayInZone();
+
+      const balanceMinor = transactions(id)
+        .filter(item => item.occurredAt.slice(0, 10) <= today)
+        .reduce((sum, item) => sum + item.amountMinor, 0);
+
+      const reservedMinor = savingsChallenges(id)
+        .reduce((sum, item) => sum + item.savedMinor, 0);
+
+      const availableMinor = balanceMinor - reservedMinor;
+
+      if (amountMinor > availableMinor) {
+        throw new InputError(
+          'Недостаточно свободных средств для пополнения.'
+        );
+      }
+
       db.prepare(`
         UPDATE savings_challenges
         SET saved_minor = saved_minor + ?
