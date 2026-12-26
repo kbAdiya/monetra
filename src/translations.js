@@ -1,5 +1,18 @@
 // Russian is the source language. English strings are keyed by their Russian equivalents.
 export const english = {
+  'Последние 90 дней': 'Last 90 days',
+  'Финансовое здоровье': 'Financial Health Score',
+  'Для оценки нужны и доходы, и расходы за последние 90 дней.': 'Record both income and expenses in the last 90 days to see a score.',
+  'Остаток за период': 'Net cash flow',
+  'Предварительная оценка. История есть не во всех периодах.': 'Preliminary score. Some periods have no records.',
+  'Остаток от дохода': 'Share of income left',
+  'Периоды без дефицита': 'Periods without a deficit',
+  'Как рассчитывается оценка': 'How the score works',
+  'Операций за период': 'Transactions in this period',
+  'Из доходов вычитаем расходы и делим остаток на доходы. При −20% и ниже даём 0 баллов, при 0% — 30, при +20% и выше — 60. Между этими точками баллы растут равномерно.': 'We subtract expenses from income and divide the difference by income. A share of −20% or less earns 0 points, 0% earns 30 and +20% or more earns 60. Points increase linearly between these values.',
+  'Ещё 40 баллов умножаем на долю 30-дневных периодов, в которых расходы не превысили доходы. Пустые периоды пропускаем. Оба результата округляем и складываем.': 'We multiply 40 by the share of 30-day periods in which expenses did not exceed income. We skip empty periods, round both results and add them together.',
+  'Нет операций': 'No transactions',
+  'Оценка Monetra зависит от полноты записей. Учитываются только внесённые операции, без прогнозов списаний.': 'The Monetra score depends on how complete your records are. It uses recorded transactions only and excludes payment forecasts.',
   'Симулятор экономии': 'Savings simulator',
   'Посмотрите, сколько можно сэкономить при сокращении расходов в одной категории.': 'See how much you could save by cutting spending in one category.',
   'Пока нет расходов для расчёта': 'No expenses to simulate yet',
