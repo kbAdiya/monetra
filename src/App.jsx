@@ -89,16 +89,40 @@ function Dashboard({ state, actions, busy, go }) {
 }
 
 function Operations({ transactions, remove, update, busy, open, today }) {
-  const { t, locale } = useInterface();
+  const { t, locale, money, signedMoney } = useInterface();
   const [query, setQuery] = useState(''), [filter, setFilter] = useState('Все'), [from, setFrom] = useState(''), [to, setTo] = useState(''), [editing, setEditing] = useState(null);
   const items = transactions.filter(x => (filter === 'Все' || x.category === filter) && (!from || x.occurredAt.slice(0,10) >= from) && (!to || x.occurredAt.slice(0,10) <= to) && `${x.name} ${x.note} ${x.category} ${t(x.category)}`.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale)));
+  const { incomeMinor, expenseMinor, netMinor } = analyzeTransactions(items, today, 'all');
+  const hasFilters = Boolean(query.trim() || filter !== 'Все' || from || to);
   const reset = () => { setQuery(''); setFilter('Все'); setFrom(''); setTo(''); };
   return <><div className="page-title"><span className="section-kicker">{t("История")}</span><h1>{t("Все операции")}</h1><p>{t("Ищите, фильтруйте, редактируйте и удаляйте записи.")}</p></div><div className="transaction-actions">
     <button type="button" className="secondary-button" onClick={open}><Plus size={17} />{t("Добавить операцию")}</button>
     <button type="button" className="secondary-button" disabled={!items.length} onClick={() => downloadTransactionReport(items, t)}>
       <Download size={17} aria-hidden="true" />{t("Скачать CSV")}
     </button>
-  </div><section className="surface all-transactions"><div className="filter-row"><label className="search"><Search size={17} /><input aria-label={t("Поиск по операциям")} value={query} onChange={e => setQuery(e.target.value)} placeholder={t("Поиск по операциям")} /></label><label className="filter-select"><ListFilter size={17} /><select aria-label={t("Фильтр по категории")} value={filter} onChange={e => setFilter(e.target.value)}><option value="Все">{t("Все")}</option>{categories.map(c => <option key={c} value={c}>{t(c)}</option>)}</select></label></div><div className="date-filter-row"><label>{t("С даты")}<input aria-label={t("Дата с")} type="date" value={from} max={to || today} onChange={e => setFrom(e.target.value)} /></label><label>{t("По дату")}<input aria-label={t("Дата по")} type="date" value={to} min={from || undefined} max={today} onChange={e => setTo(e.target.value)} /></label></div><div className="results-summary"><span>{t("Найдено операций:")}{' '}{items.length}</span>{(query || filter !== 'Все' || from || to) && <button type="button" className="text-button" onClick={reset}>{t("Сбросить фильтры")}</button>}</div>{items.length ? items.map(x => <Row key={x.id} item={x} remove={remove} edit={setEditing} busy={busy} />) : <div className="empty">{t("Ничего не найдено.")}</div>}</section><Modal open={Boolean(editing)} onClose={() => setEditing(null)} busy={busy} label={t("Редактировать операцию")}><>{editing && <TransactionForm key={editing.id} initial={editing} today={today} busy={busy} close={() => setEditing(null)} save={async value => { const ok = await update(editing.id, value); if (ok) setEditing(null); return ok; }} />}</></Modal></>;
+  </div><section className="surface all-transactions">
+    <section className="operations-summary" aria-labelledby="operations-summary-title" aria-live="polite">
+      <h2 id="operations-summary-title">{t(hasFilters ? "Итоги по фильтрам" : "Итоги по всем операциям")}</h2>
+      <div className="metrics">
+        <div><span>{t("Расходы")}</span><strong className="negative">{signedMoney(-expenseMinor / 100)}</strong></div>
+        <div><span>{t("Доходы")}</span><strong className="positive">{incomeMinor > 0 && '+'}{money(incomeMinor / 100)}</strong></div>
+        <div><span>{t("Осталось")}</span><strong>{signedMoney(netMinor / 100)}</strong></div>
+      </div>
+    </section>
+    <div className="filter-row">
+      <label className="search"><Search size={17} /><input aria-label={t("Поиск по операциям")} value={query} onChange={e => setQuery(e.target.value)} placeholder={t("Поиск по операциям")} /></label>
+      <label className="filter-select"><ListFilter size={17} /><select aria-label={t("Фильтр по категории")} value={filter} onChange={e => setFilter(e.target.value)}><option value="Все">{t("Все")}</option>{categories.map(c => <option key={c} value={c}>{t(c)}</option>)}</select></label>
+    </div>
+    <div className="date-filter-row">
+      <label>{t("С даты")}<input aria-label={t("Дата с")} type="date" value={from} max={to || today} onChange={e => setFrom(e.target.value)} /></label>
+      <label>{t("По дату")}<input aria-label={t("Дата по")} type="date" value={to} min={from || undefined} max={today} onChange={e => setTo(e.target.value)} /></label>
+    </div>
+    <div className="results-summary">
+      <span>{t("Найдено операций:")}{' '}{items.length}</span>
+      {(hasFilters || query) && <button type="button" className="text-button" onClick={reset}>{t("Сбросить фильтры")}</button>}
+    </div>
+    {items.length ? items.map(x => <Row key={x.id} item={x} remove={remove} edit={setEditing} busy={busy} />) : <div className="empty">{t("Ничего не найдено.")}</div>}
+  </section><Modal open={Boolean(editing)} onClose={() => setEditing(null)} busy={busy} label={t("Редактировать операцию")}><>{editing && <TransactionForm key={editing.id} initial={editing} today={today} busy={busy} close={() => setEditing(null)} save={async value => { const ok = await update(editing.id, value); if (ok) setEditing(null); return ok; }} />}</></Modal></>;
 }
 
 function Analytics({ state }) {

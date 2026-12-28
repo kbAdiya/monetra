@@ -1,5 +1,7 @@
 // Russian is the source language. English strings are keyed by their Russian equivalents.
 export const english = {
+  'Итоги по всем операциям': 'Totals for all transactions',
+  'Итоги по фильтрам': 'Totals for matching transactions',
   'Последние 90 дней': 'Last 90 days',
   'Финансовое здоровье': 'Financial Health Score',
   'Для оценки нужны и доходы, и расходы за последние 90 дней.': 'Record both income and expenses in the last 90 days to see a score.',

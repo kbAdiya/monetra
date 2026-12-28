@@ -22,6 +22,9 @@ body { line-height: 1.45; }
 .content-grid { gap: 24px; }.left-column, .right-column { gap: 24px; }
 .transaction-copy strong { line-height: 1.55; }.transaction-row { min-height: 74px; }
 .all-transactions .transaction-row:hover { background: #f9f2e97a; }
+.operations-summary h2 { margin: 0 0 10px; font-size: 16px; }
+.operations-summary .metrics { margin-bottom: 18px; }
+.operations-summary .metrics strong { overflow-wrap: anywhere; }
 .amount.positive { color: #36764a; }
 .empty { margin: 6px 0; padding: 30px 14px; border: 1px dashed #e4d7c9; border-radius: 11px; color: #a08775; background: #faf5ed80; font-size: 13px; line-height: 1.8; text-wrap: pretty; }
 .muted { line-height: 1.7; }
